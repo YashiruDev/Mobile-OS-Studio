@@ -52,6 +52,10 @@ function registerIpc(): void {
     assertTrustedSender(event)
     return (await backend!).operations()
   })
+  ipcMain.handle(CHANNELS.scanDevices, async (event) => {
+    assertTrustedSender(event)
+    return (await backend!).devices()
+  })
 }
 
 function createWindow(): void {

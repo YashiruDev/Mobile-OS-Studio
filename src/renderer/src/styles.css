@@ -9,3 +9,12 @@ article { background: #19212b; border: 1px solid #2a3542; border-radius: 8px; pa
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid #2a3542; }
 [role='alert'] { background: #4a1f24; border-radius: 6px; padding: 12px; }
+h3 { font-size: 1.05rem; margin: 0; }
+h4 { font-size: 0.85rem; margin: 8px 0 4px; }
+ul { margin: 0; padding-left: 18px; }
+.sources { list-style: none; padding: 0; margin-bottom: 12px; }
+.devices { display: grid; gap: 12px; }
+dl { margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+dt { color: #8b98a5; font-size: 0.8rem; }
+dd { margin: 0; overflow-wrap: anywhere; }
+section { margin-bottom: 28px; }

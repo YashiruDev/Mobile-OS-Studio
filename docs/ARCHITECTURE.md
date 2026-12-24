@@ -17,6 +17,7 @@ SQLite (in the app's user data folder)
 | `src/renderer` | React dashboard |
 | `src/shared` | IPC contract |
 | `backend/app` | API, settings, database and migrations |
+| `backend/app/devices` | Detection, identification, command allowlist |
 | `backend/tests`, `tests` | Python and TypeScript tests |
 
 ## Security decisions

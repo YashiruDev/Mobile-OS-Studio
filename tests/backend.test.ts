@@ -15,6 +15,8 @@ it('starts, answers authenticated requests and stops', async () => {
   try {
     expect((await backend.health()).database.ok).toBe(true)
     expect((await backend.operations())[0]?.kind).toBe('app.start')
+    const scan = await backend.devices()
+    expect(Object.keys(scan.sources)).toEqual(['usb', 'adb', 'fastboot'])
   } finally {
     await backend.stop()
     rmSync(dataDir, { recursive: true, force: true })

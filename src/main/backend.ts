@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createInterface } from 'node:readline'
-import type { BackendHealth, Operation } from '../shared/api'
+import type { BackendHealth, DeviceSnapshot, Operation } from '../shared/api'
 
 export interface BackendLaunch {
   command: string
@@ -13,12 +13,15 @@ export interface BackendLaunch {
 export interface Backend {
   health(): Promise<BackendHealth>
   operations(): Promise<Operation[]>
+  devices(): Promise<DeviceSnapshot>
   stop(): Promise<void>
 }
 
 const STARTUP_TIMEOUT_MS = 30_000
 const REQUEST_TIMEOUT_MS = 5_000
 const SHUTDOWN_TIMEOUT_MS = 5_000
+// A first scan starts PowerShell and the adb server, then queries each device.
+const SCAN_TIMEOUT_MS = 90_000
 
 export async function startBackend(launch: BackendLaunch): Promise<Backend> {
   // The token exists only in this process and the child. The renderer never sees it.
@@ -43,10 +46,10 @@ export async function startBackend(launch: BackendLaunch): Promise<Backend> {
     throw error
   }
 
-  async function get<T>(route: string): Promise<T> {
+  async function get<T>(route: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      signal: AbortSignal.timeout(timeoutMs)
     })
     if (!response.ok) throw new Error(`Backend request failed (${response.status})`)
     return (await response.json()) as T
@@ -55,6 +58,7 @@ export async function startBackend(launch: BackendLaunch): Promise<Backend> {
   return {
     health: () => get<BackendHealth>('/api/health'),
     operations: () => get<Operation[]>('/api/operations?limit=20'),
+    devices: () => get<DeviceSnapshot>('/api/devices', SCAN_TIMEOUT_MS),
     async stop() {
       child.stdin.end()
       const timer = setTimeout(() => child.kill(), SHUTDOWN_TIMEOUT_MS)

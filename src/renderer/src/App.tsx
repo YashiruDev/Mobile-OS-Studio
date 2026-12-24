@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Operation, SystemStatus } from '../../shared/api'
+import { Devices } from './Devices'
 
 const REFRESH_MS = 5000
 
@@ -45,9 +46,10 @@ export function App() {
           note={health ? `Version ${health.version}` : ''} />
         <Card title="Database" value={health ? (health.database.ok ? 'Ready' : 'Error') : '—'}
           note={health?.database.ok ? `Schema ${health.database.schemaVersion}` : ''} />
-        <Card title="Device" value="Detection not available yet" note="Planned for Phase 2 (OPPO A18 CPH2591)" />
         <Card title="Firmware flashing" value="Disabled" note="No recovery procedure has been verified" />
       </section>
+
+      <Devices />
 
       <section aria-labelledby="history">
         <h2 id="history">Recent operations</h2>

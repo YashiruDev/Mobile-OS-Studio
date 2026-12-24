@@ -1,7 +1,7 @@
 {
   "name": "mobile-os-studio",
   "productName": "Mobile OS Studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Professional Windows Android Device Diagnostics and Recovery Application.",
   "main": "out/main/index.js",

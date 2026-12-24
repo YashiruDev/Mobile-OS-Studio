@@ -7,14 +7,20 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import Settings
 from .db import Database
+from .devices.history import DeviceHistory
+from .devices.runner import CommandRunner
+from .devices.service import DeviceService
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings, device_service: DeviceService | None = None) -> FastAPI:
     database = Database(settings.database_path)
     database.migrate()
     database.record_operation("app.start", "success", f"Backend {VERSION} started")
+
+    devices = device_service or DeviceService(CommandRunner())
+    history = DeviceHistory(database)
 
     bearer = HTTPBearer(auto_error=False)
 
@@ -44,5 +50,12 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/operations")
     def operations(limit: int = Query(20, ge=1, le=100)) -> list[dict]:
         return database.list_operations(limit)
+
+    @app.get("/api/devices")
+    def list_devices() -> dict:
+        snapshot = devices.scan()
+        history.observe(snapshot)
+        visible = [{k: v for k, v in d.items() if not k.startswith("_")} for d in snapshot["devices"]]
+        return {**snapshot, "devices": visible}
 
     return app
