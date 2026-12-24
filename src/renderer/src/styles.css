@@ -1,0 +1,11 @@
+:root { color-scheme: dark; font-family: 'Segoe UI', system-ui, sans-serif; }
+body { margin: 0; background: #0f141a; color: #e6edf3; }
+main { padding: 24px 32px; }
+h1 { margin: 0; font-size: 1.6rem; }
+header p, small { color: #8b98a5; }
+h2 { font-size: 0.95rem; margin: 0 0 8px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 16px 0 28px; }
+article { background: #19212b; border: 1px solid #2a3542; border-radius: 8px; padding: 16px; display: grid; gap: 6px; align-content: start; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid #2a3542; }
+[role='alert'] { background: #4a1f24; border-radius: 6px; padding: 12px; }
