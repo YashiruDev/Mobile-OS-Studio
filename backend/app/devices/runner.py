@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,6 +113,9 @@ class CommandRunner:
             done = subprocess.run(
                 [str(executable), *args],
                 stdin=subprocess.DEVNULL,
+                # The adb server outlives the app: it must not hold the install folder or see the token.
+                cwd=tempfile.gettempdir(),
+                env={k: v for k, v in os.environ.items() if k != "MOS_API_TOKEN"},
                 stdout=sink,
                 stderr=sink,
                 timeout=timeout,

@@ -1,5 +1,7 @@
 """User-started downloads with pause, resume, cancel and verification."""
 
+import http.client
+import secrets
 import shutil
 import threading
 import time
@@ -17,7 +19,8 @@ from .sources import is_official_url
 
 CHUNK = 256 * 1024
 MAX_BYTES = 20 * 1024**3
-ACTIVE = ("queued", "downloading")
+RUNNING = ("queued", "downloading")  # can be paused or cancelled
+ACTIVE = (*RUNNING, "verifying")
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
@@ -85,7 +88,8 @@ class DownloadManager:
             if existing is None:
                 directory = self.directory()
                 directory.mkdir(parents=True, exist_ok=True)
-                path = directory / f"{firmware_id}-{record.file_name}"
+                # Unique per download, so an earlier file that the user kept is never overwritten.
+                path = directory / f"{firmware_id}-{secrets.token_hex(4)}-{record.file_name}"
                 row = Download(firmware_id=firmware_id, state="queued", path=str(path), bytes_done=0,
                                total_bytes=record.size_bytes, created_at=now(), updated_at=now())
                 with self.database.session() as s:
@@ -112,15 +116,16 @@ class DownloadManager:
             self.start(row.firmware_id)
 
     def pause(self, download_id: int) -> None:
-        if self._get(download_id).state not in ACTIVE:
-            raise ValueError("This download is not running.")
-        self._stop[download_id] = "paused"
+        with self._lock:
+            if self._get(download_id).state not in RUNNING:
+                raise ValueError("This download is not running.")
+            self._stop[download_id] = "paused"
 
     def cancel(self, download_id: int) -> None:
         with self._lock:
             row = self._get(download_id)
-            if row.state == "completed":
-                raise ValueError("This download has already finished.")
+            if row.state in ("completed", "verifying"):
+                raise ValueError("This download has already been received.")
             self._stop[download_id] = "cancelled"
             thread = self._threads.get(download_id)
             if not thread or not thread.is_alive():
@@ -143,29 +148,46 @@ class DownloadManager:
         final, part = Path(row.path), Path(f"{row.path}.part")
         try:
             record = self.catalog.get(row.firmware_id)
-            self._transfer(download_id, row, record, part)
+            # A final file without a partial one was received before the app closed.
+            received = final.is_file() and not part.exists()
+            complete = part.is_file() and row.total_bytes and part.stat().st_size == row.total_bytes
+            if not received and not complete:
+                self._transfer(download_id, row, record, part)
+            self._finish(download_id, record.id, final, part, received)
+        except urllib.error.HTTPError as error:
+            if error.code == 416:  # the partial file no longer matches the server's copy
+                part.unlink(missing_ok=True)
+            self._update(download_id, state="failed", error=f"The server returned {error.code}. Resume to retry.")
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
+            reason = getattr(error, "reason", None) or error
+            self._update(download_id, state="failed", error=f"Download stopped: {reason}"[:300])
+        except Exception as error:  # a worker must never die leaving the row "downloading"
+            self._update(download_id, state="failed", error=f"Unexpected error: {type(error).__name__}")
+
+    def _finish(self, download_id: int, firmware_id: int, final: Path, part: Path, received: bool) -> None:
+        with self._lock:  # no pause or cancel can slip in between the check and the new state
             stop = self._stop.get(download_id)
             if stop == "cancelled":
                 part.unlink(missing_ok=True)
                 self._update(download_id, state="cancelled", bytes_done=0)
-            elif stop == "paused":
+                return
+            if stop == "paused":
                 self._update(download_id, state="paused")
-            else:
-                part.replace(final)
-                status = self.catalog.verify_file(record.id, final)
-                if status.startswith("failed"):
-                    final.unlink(missing_ok=True)
-                    self._update(download_id, state="failed", error=status, bytes_done=0)
-                else:
-                    self._update(download_id, state="completed")
-                self.database.record_operation(
-                    "firmware.verify", "failure" if status.startswith("failed") else "success", status,
-                    "non-destructive")
-        except urllib.error.HTTPError as error:
-            self._update(download_id, state="failed", error=f"The server returned {error.code}.")
-        except (urllib.error.URLError, OSError, ValueError) as error:
-            reason = getattr(error, "reason", None) or error
-            self._update(download_id, state="failed", error=f"Download stopped: {reason}"[:300])
+                return
+            self._update(download_id, state="verifying")
+        if not received:
+            if final.exists():
+                raise OSError("a file with this name already exists")
+            part.replace(final)
+        status = self.catalog.verify_file(firmware_id, final)
+        failed = status.startswith("failed")
+        if failed:
+            final.unlink(missing_ok=True)
+            self._update(download_id, state="failed", error=status, bytes_done=0)
+        else:
+            self._update(download_id, state="completed", bytes_done=final.stat().st_size)
+        self.database.record_operation(
+            "firmware.verify", "failure" if failed else "success", status, "non-destructive")
 
     def _transfer(self, download_id: int, row: Download, record, part: Path) -> None:
         def allowed(url: str) -> bool:

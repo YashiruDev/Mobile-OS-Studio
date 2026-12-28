@@ -252,3 +252,50 @@ def test_redirect_to_another_host_is_refused(database, tmp_path, server):
     downloads, _, firmware_id = manager(database, tmp_path, server, path="/redirect")
     downloads.wait(downloads.start(firmware_id))
     assert "unofficial" in downloads.list()[0]["error"]
+
+
+def test_a_kept_file_is_never_overwritten(database, tmp_path, server):
+    downloads, catalog, firmware_id = manager(database, tmp_path, server)
+    downloads.wait(downloads.start(firmware_id))
+    kept = next((tmp_path / "dl").iterdir())
+    catalog.remove(firmware_id)
+    downloads, _, second = manager(database, tmp_path, server, sha256="0" * 64)
+    downloads.wait(downloads.start(second))
+    assert kept.read_bytes() == PAYLOAD
+
+
+@pytest.mark.parametrize("error", [__import__("http.client").client.IncompleteRead(b""), RuntimeError("x")])
+def test_network_and_unexpected_errors_never_leave_a_download_stuck(database, tmp_path, server, error):
+    downloads, _, firmware_id = manager(database, tmp_path, server)
+
+    def broken(*args):
+        raise error
+
+    downloads._transfer = broken
+    downloads.wait(downloads.start(firmware_id))
+    assert downloads.list()[0]["state"] == "failed"
+
+
+@pytest.mark.parametrize("suffix", [".part", ""])
+def test_a_fully_received_file_is_verified_without_downloading_again(database, tmp_path, server, suffix):
+    downloads, _, firmware_id = manager(database, tmp_path, server)
+    downloads.wait(downloads.start(firmware_id))
+    row = downloads.list()[0]
+    if suffix:
+        from pathlib import Path
+        Path(row["path"]).rename(row["path"] + suffix)
+    downloads._update(row["id"], state="paused", total_bytes=len(PAYLOAD))
+    downloads._transfer = lambda *args: pytest.fail("downloaded again")
+    downloads.resume(row["id"])
+    downloads.wait(row["id"])
+    assert downloads.list()[0]["state"] == "completed"
+
+
+def test_pause_and_cancel_are_refused_during_verification(database, tmp_path, server):
+    downloads, _, firmware_id = manager(database, tmp_path, server)
+    downloads.wait(downloads.start(firmware_id))
+    download_id = downloads.list()[0]["id"]
+    downloads._update(download_id, state="verifying")
+    for action in (downloads.pause, downloads.cancel):
+        with pytest.raises(ValueError):
+            action(download_id)

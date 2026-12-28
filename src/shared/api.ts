@@ -109,7 +109,7 @@ export interface Firmware extends FirmwareInput {
 export interface DownloadItem {
   id: number
   firmware_id: number
-  state: 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled'
+  state: 'queued' | 'downloading' | 'verifying' | 'paused' | 'completed' | 'failed' | 'cancelled'
   bytes_done: number
   total_bytes: number | null
   path: string

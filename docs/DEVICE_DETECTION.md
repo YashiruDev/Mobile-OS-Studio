@@ -17,10 +17,9 @@ another ID in MTP or charging mode is not listed by USB detection.
 
 ## Identification
 
-A device is called CPH2591 only when an authorized ADB connection reports
-`ro.product.model` = `CPH2591` and OPPO as manufacturer or brand. This is what
-the phone's software says, not a physical inspection. USB IDs, Windows names and
-the Fastboot product name are shown as evidence and never confirm the model.
+"Confirmed" needs an authorized ADB connection reporting model and maker. For a
+CPH2591 the maker or brand must be OPPO, otherwise the result is "conflicting".
+A USB name alone gives "probable" at most.
 
 ## Read-only commands
 
@@ -28,7 +27,7 @@ the Fastboot product name are shown as evidence and never confirm the model.
 `adb start-server`, `adb devices -l`, `getprop`, `dumpsys battery`,
 `df -k /data`, `fastboot devices`, and `fastboot getvar` for five variables.
 
-Diagnostics are collected only from a confirmed CPH2591. They report what
+Diagnostics are collected from any authorized phone. They report what
 Android says and do not test hardware health.
 
 ## Tools

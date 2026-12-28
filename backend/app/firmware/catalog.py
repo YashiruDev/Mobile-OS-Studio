@@ -68,7 +68,7 @@ class Catalog:
             if row is None:
                 raise LookupError("Firmware record not found")
             if s.scalar(select(Download.id).where(Download.firmware_id == firmware_id,
-                                                  Download.state.in_(("queued", "downloading")))):
+                                                  Download.state.in_(("queued", "downloading", "verifying")))):
                 raise ValueError("Cancel the active download first.")
             for download in s.scalars(select(Download).where(Download.firmware_id == firmware_id)):
                 s.delete(download)

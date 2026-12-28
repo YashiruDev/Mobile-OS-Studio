@@ -309,3 +309,18 @@ def test_real_windows_usb_query_runs_and_parses():
     result = CommandRunner().run("powershell", ("-NoProfile", "-NonInteractive", "-Command", USB_QUERY), timeout=60)
     assert result.returncode == 0, result.stderr
     assert isinstance(parse_usb(result.stdout), list)
+
+
+def test_tools_do_not_receive_the_api_token_or_the_app_folder(monkeypatch):
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(kwargs)
+        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setenv("MOS_API_TOKEN", "secret")
+    monkeypatch.setattr(runner_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(runner_module, "find_tool", lambda name: "adb")
+    CommandRunner().run("adb", ("devices", "-l"))
+    assert "MOS_API_TOKEN" not in seen["env"]
+    assert seen["cwd"] != os.getcwd()

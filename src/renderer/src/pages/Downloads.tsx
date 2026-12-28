@@ -27,7 +27,7 @@ export function Downloads() {
           <span className="buttons">
             {(item.state === 'downloading' || item.state === 'queued') && <button onClick={act(item, 'pause')}>Pause</button>}
             {(item.state === 'paused' || item.state === 'failed') && <button onClick={act(item, 'resume')}>Resume</button>}
-            {item.state !== 'completed' && item.state !== 'cancelled' && <button onClick={act(item, 'cancel')}>Cancel</button>}
+            {!['completed', 'cancelled', 'verifying'].includes(item.state) && <button onClick={act(item, 'cancel')}>Cancel</button>}
           </span>
         </article>
       ))}

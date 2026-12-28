@@ -16,7 +16,8 @@ SQLite (in the app's user data folder)
 | `src/preload` | The only bridge to the renderer |
 | `src/renderer` | React dashboard |
 | `src/shared` | IPC contract |
-| `backend/app` | API, settings, database and migrations |
+| `backend/app` | API, safety layer, reports, database and migrations |
+| `backend/app/firmware` | Catalog, official sources, compatibility, downloads |
 | `backend/app/devices` | Detection, identification, command allowlist |
 | `backend/tests`, `tests` | Python and TypeScript tests |
 
@@ -27,4 +28,6 @@ SQLite (in the app's user data folder)
 - Navigation, new windows, webviews and permission requests are denied.
 - The backend checks the token and `Host` header, and serves no API docs.
 - The backend exits when the desktop app closes its stdin.
-- Database migrations are append-only. A newer schema is refused.
+- Alembic migrations are append-only, with a backup first. A newer schema is refused,
+  and a damaged database is set aside.
+- Device arrival and removal are found by polling.
