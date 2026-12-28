@@ -1,11 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { CHANNELS, type StudioApi } from '../shared/api'
+import { channel, METHODS, type StudioApi } from '../shared/api'
 
-// Expose fixed methods only. Never expose ipcRenderer or accept channel names.
-const api: StudioApi = {
-  getStatus: () => ipcRenderer.invoke(CHANNELS.getStatus),
-  listOperations: () => ipcRenderer.invoke(CHANNELS.listOperations),
-  scanDevices: () => ipcRenderer.invoke(CHANNELS.scanDevices)
-}
+// Only the fixed method names are exposed. The renderer cannot name a channel.
+const api = Object.fromEntries(
+  METHODS.map((method) => [method, (...args: unknown[]) => ipcRenderer.invoke(channel(method), ...args)])
+) as unknown as StudioApi
 
 contextBridge.exposeInMainWorld('studio', api)

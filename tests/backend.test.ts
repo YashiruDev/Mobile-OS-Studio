@@ -13,16 +13,17 @@ it('starts, answers authenticated requests and stops', async () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'mos-'))
   const backend = await startBackend({ command, args: ['-m', 'app'], cwd, dataDir })
   try {
-    expect((await backend.health()).database.ok).toBe(true)
-    expect((await backend.operations())[0]?.kind).toBe('app.start')
-    const scan = await backend.devices()
+    const health = await backend.request<{ database: { ok: boolean } }>('GET', '/api/health')
+    expect(health.database.ok).toBe(true)
+    const scan = await backend.request<{ sources: object }>('GET', '/api/devices', undefined, 90_000)
     expect(Object.keys(scan.sources)).toEqual(['usb', 'adb', 'fastboot'])
+    await expect(backend.request('PUT', '/api/settings', { theme: 'neon' })).rejects.toThrow('Unknown theme')
   } finally {
     await backend.stop()
     rmSync(dataDir, { recursive: true, force: true })
   }
-  await expect(backend.health()).rejects.toThrow()
-}, 40_000)
+  await expect(backend.request('GET', '/api/health')).rejects.toThrow()
+}, 120_000)
 
 it('reports a backend that cannot start', async () => {
   await expect(

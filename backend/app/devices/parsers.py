@@ -21,6 +21,7 @@ class UsbDevice:
     names: list[str] = field(default_factory=list)
     classes: list[str] = field(default_factory=list)
     driver_problem: bool = False
+    problem: str = ""
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,19 @@ class FastbootDevice:
     mode: str
 
 
+UNRECOGNIZED_VENDOR = "0000"  # Windows uses this when a device fails to identify itself
+
+DRIVER_PROBLEMS = {
+    "CM_PROB_FAILED_INSTALL": "No driver is installed.",
+    "CM_PROB_FAILED_START": "The driver could not start the device.",
+    "CM_PROB_DISABLED": "The device is disabled in Device Manager.",
+    "CM_PROB_FAILED_POST_START": "Windows stopped the device because it reported a problem.",
+}
+
+
 def _is_phone_related(vendor: str, product: str) -> bool:
+    if vendor == UNRECOGNIZED_VENDOR:
+        return True
     if vendor in (OPPO_VENDOR, GOOGLE_VENDOR):
         return True
     return vendor == MEDIATEK_VENDOR and product in MEDIATEK_BOOT_MODES
@@ -81,6 +94,8 @@ def _merge(device: UsbDevice, entry: dict) -> None:
             values.append(value)
     if str(entry.get("Status") or "").upper() != "OK":
         device.driver_problem = True
+        code = str(entry.get("Problem") or "")
+        device.problem = DRIVER_PROBLEMS.get(code, "Windows reports a problem with this device or its driver.")
 
 
 def parse_adb_devices(output: str) -> list[AdbDevice]:
@@ -110,6 +125,22 @@ def parse_getvar(output: str, name: str) -> str | None:
 
 def parse_getprop(output: str) -> dict[str, str]:
     return dict(re.findall(r"^\[([^\]]+)\]: \[([^\]]*)\]\s*$", output, re.MULTILINE))
+
+
+BATTERY_HEALTH = {"2": "Good", "3": "Overheat", "4": "Dead", "5": "Over voltage", "6": "Failure", "7": "Cold"}
+BATTERY_STATE = {"2": "Charging", "3": "Discharging", "4": "Not charging", "5": "Full"}
+
+
+def parse_battery_details(output: str) -> dict[str, str]:
+    values = dict(re.findall(r"^\s*(health|status|temperature): (-?\d+)\s*$", output, re.MULTILINE))
+    details = {}
+    if values.get("health") in BATTERY_HEALTH:
+        details["Battery health (as reported)"] = BATTERY_HEALTH[values["health"]]
+    if values.get("status") in BATTERY_STATE:
+        details["Charging state"] = BATTERY_STATE[values["status"]]
+    if "temperature" in values and -400 <= int(values["temperature"]) <= 1000:
+        details["Battery temperature"] = f"{int(values['temperature']) / 10:.1f} °C"
+    return details
 
 
 def parse_battery(output: str) -> int | None:

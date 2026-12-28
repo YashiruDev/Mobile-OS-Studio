@@ -1,0 +1,79 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install dependencies
+        run: |
+          mkdir -p reports
+          npm ci 2>&1 | tee reports/1-install.log
+          python -m pip install -r backend/requirements-dev.txt -r backend/requirements-build.txt pip-audit 2>&1 | tee -a reports/1-install.log
+      - name: Python tests (simulated devices and the real Windows USB query)
+        run: cd backend && python -m pytest -v -rs --junitxml=../reports/python-tests.xml 2>&1 | tee ../reports/2-python.log
+      - name: Type check
+        run: npm run typecheck 2>&1 | tee reports/3-typecheck.log
+      - name: TypeScript tests
+        run: npm test -- --reporter=default --reporter=junit --outputFile.junit=reports/typescript-tests.xml 2>&1 | tee reports/4-typescript.log
+      - name: Dependency audit
+        run: |
+          npm audit --audit-level=high 2>&1 | tee reports/5-audit.log
+          pip-audit -r backend/requirements.txt 2>&1 | tee -a reports/5-audit.log
+      - name: Production build
+        run: npm run build 2>&1 | tee reports/6-build.log
+      - name: Package backend
+        run: cd backend && pyinstaller --noconfirm backend.spec 2>&1 | tee ../reports/7-backend.log
+      - name: Build installer
+        run: npx electron-builder --win --x64 --publish never 2>&1 | tee reports/8-installer.log
+      - name: Test the installed application
+        shell: pwsh
+        run: |
+          ./scripts/test-installer.ps1 *>&1 | Tee-Object reports/9-installed.log
+      - name: Checksum
+        run: |
+          cd release
+          sha256sum Mobile-OS-Studio-Setup-x64.exe | tee Mobile-OS-Studio-Setup-x64.exe.sha256
+          echo "Version $(node -p "require('../package.json').version"), commit $GITHUB_SHA" | tee BUILD-INFO.txt
+          echo "::notice title=Installer SHA-256::$(cat Mobile-OS-Studio-Setup-x64.exe.sha256)"
+      - name: Show the end of the failing log
+        if: failure()
+        run: |
+          log=$(ls -t reports/*.log | head -1)
+          body=$(grep -v '^\s*$' "$log" | tail -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=$log::$body"
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: Mobile-OS-Studio-Windows-x64
+          path: |
+            release/Mobile-OS-Studio-Setup-x64.exe
+            release/Mobile-OS-Studio-Setup-x64.exe.sha256
+            release/BUILD-INFO.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-reports
+          path: reports/

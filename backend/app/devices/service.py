@@ -10,9 +10,11 @@ from .identify import identify
 from .parsers import (
     MEDIATEK_BOOT_MODES,
     MEDIATEK_VENDOR,
+    UNRECOGNIZED_VENDOR,
     UsbDevice,
     parse_adb_devices,
     parse_battery,
+    parse_battery_details,
     parse_fastboot_devices,
     parse_getprop,
     parse_getvar,
@@ -32,7 +34,9 @@ PROPERTY_LABELS = {
     "ro.build.display.id": "Build",
     "ro.boot.verifiedbootstate": "Verified boot state",
     "ro.boot.flash.locked": "Bootloader locked flag",
+    "ro.boot.hardware": "Hardware platform",
 }
+REGION_PROPERTIES = ("ro.oplus.regionmark", "ro.vendor.oplus.regionmark")
 
 ADB_STATE_NOTES = {
     "unauthorized": "USB debugging is on, but this computer is not authorized. Unlock the phone and accept "
@@ -100,7 +104,7 @@ class DeviceService:
         return _source("ok"), [(d, self._read_adb(d)) for d in parse_adb_devices(result.stdout)]
 
     def _read_adb(self, device) -> dict:
-        """Read properties, and diagnostics only once the model is confirmed."""
+        """Read properties and diagnostics from an authorized device."""
         data: dict = {"props": None, "diagnostics": None, "failed": []}
         if device.state != "device" or not SERIAL_PATTERN.match(device.serial):
             return data
@@ -109,15 +113,17 @@ class DeviceService:
             data["failed"].append("system properties")
             return data
         data["props"] = parse_getprop(output)
-        if identify(data["props"], None, None)["status"] != "confirmed":
-            return data
-
         items = [
             {"label": label, "value": data["props"][key]}
             for key, label in PROPERTY_LABELS.items()
             if data["props"].get(key)
         ]
-        battery = parse_battery(self._adb_shell(device.serial, "dumpsys", "battery") or "")
+        region = next((data["props"][k] for k in REGION_PROPERTIES if data["props"].get(k)), None)
+        if region:
+            items.append({"label": "Region mark (unverified meaning)", "value": region})
+        battery_output = self._adb_shell(device.serial, "dumpsys", "battery") or ""
+        items += [{"label": k, "value": v} for k, v in parse_battery_details(battery_output).items()]
+        battery = parse_battery(battery_output)
         if battery is None:
             data["failed"].append("battery level")
         else:
@@ -193,9 +199,14 @@ class DeviceService:
         limitations: list[str] = []
 
         if usb and usb.driver_problem:
-            limitations.append("Windows reports a driver problem. ADB or Fastboot may not see this device.")
+            limitations.append(f"Driver problem: {usb.problem} ADB or Fastboot may not see this device.")
         mediatek = usb and usb.vendor_id == MEDIATEK_VENDOR
-        if mediatek:
+        if usb and usb.vendor_id == UNRECOGNIZED_VENDOR and not adb and not fastboot:
+            status = "USB device not recognized"
+            limitations.append(
+                "Windows could not identify this USB device. It may not be a phone. Try another cable or port."
+            )
+        elif mediatek:
             status = f"{MEDIATEK_BOOT_MODES[usb.product_id]} detected over USB"
             limitations.append(
                 "This is a low-level chip mode. The app sends nothing to it. It does not show which phone "
@@ -206,7 +217,9 @@ class DeviceService:
             status = f"{mode} mode"
             limitations.append("Fastboot cannot confirm the retail model. Only read-only variables are requested.")
         elif adb:
-            status = "Connected, ADB authorized" if adb.state == "device" else f"ADB state: {adb.state}"
+            names = {"device": "Connected, ADB authorized", "recovery": "Recovery mode (ADB state: recovery)",
+                     "sideload": "Sideload mode (ADB state: sideload)"}
+            status = names.get(adb.state, f"ADB state: {adb.state}")
             if adb.state != "device":
                 limitations.append(ADB_STATE_NOTES.get(adb.state, "ADB diagnostics are not possible in this state."))
         else:
@@ -215,8 +228,8 @@ class DeviceService:
                 "No ADB or Fastboot connection. USB debugging may be off, unauthorized or missing a driver. "
                 "Only basic USB information is available."
             )
-        if adb and adb.state == "device" and identification["status"] != "confirmed":
-            limitations.append("Diagnostics are collected only for a confirmed CPH2591.")
+        if identification["model"] and not identification["supported"]:
+            limitations.append("No verified device profile. Device-specific recovery guidance is not available.")
         if data["failed"]:
             limitations.append(f"Could not read: {', '.join(data['failed'])}.")
         if possible_duplicate and not (usb and (adb or fastboot)):
@@ -229,10 +242,16 @@ class DeviceService:
         layers = [name for name, present in (("USB", usb), ("ADB", adb), ("Fastboot", fastboot)) if present]
         return {
             "_key": key if serial else f"{usb.vendor_id}:{usb.product_id}",
+            "_serial": serial,
             "id": f"device-{number}",
             "serialHint": f"…{serial[-4:]}" if serial and len(serial) > 4 else None,
             "detectedBy": layers,
             "status": status,
+            "mode": (
+                "Fastboot" if fastboot else {"device": "ADB", "recovery": "Recovery", "sideload": "Sideload"}.get(
+                    adb.state, f"ADB {adb.state}") if adb else "USB only"
+            ),
+            "driver": None if not usb else (usb.problem if usb.driver_problem else "No problem reported"),
             "usb": None if not usb else {
                 "vendorId": usb.vendor_id, "productId": usb.product_id,
                 "names": usb.names, "driverProblem": usb.driver_problem,

@@ -95,13 +95,14 @@ def test_usb_only_phone_is_detected_but_not_identified():
     device = only(scan(usb=[pnp()])[0])
     assert device["detectedBy"] == ["USB"]
     assert device["status"] == "Detected over USB only"
-    assert device["identification"]["status"] == "unconfirmed"
+    assert device["identification"]["status"] == "unknown"
     assert device["diagnostics"] is None
 
 
 def test_usb_name_containing_model_is_not_proof():
     device = only(scan(usb=[pnp(name="CPH2591")])[0])
-    assert device["identification"]["status"] == "unconfirmed"
+    assert device["identification"]["status"] == "probable"
+    assert not device["identification"]["supported"]
 
 
 def test_authorized_cph2591_is_confirmed_with_diagnostics():
@@ -113,28 +114,58 @@ def test_authorized_cph2591_is_confirmed_with_diagnostics():
     assert values["Battery level"] == "76%"
     assert values["Android version"] == "14"
     assert values["Data storage"] == "61.4 GB free of 102.4 GB"
-    assert SERIAL not in json.dumps({k: v for k, v in device.items() if k != "_key"})
+    assert SERIAL not in json.dumps({k: v for k, v in device.items() if not k.startswith("_")})
 
 
 def test_other_oppo_model_is_not_called_cph2591():
-    snapshot, runner = scan(adb=[f"{SERIAL} device"], props=getprop(model="CPH2579"))
-    device = only(snapshot)
-    assert device["identification"]["status"] == "different_model"
-    assert device["diagnostics"] is None
-    assert not any("dumpsys" in args for _, args in runner.calls)
+    device = only(scan(adb=[f"{SERIAL} device"], props=getprop(model="CPH2579"))[0])
+    assert device["identification"]["model"] == "CPH2579"
+    assert not device["identification"]["supported"]
+    assert "A18" not in device["identification"]["label"]
+    assert device["diagnostics"]
 
 
-def test_model_without_oppo_manufacturer_is_unconfirmed():
+def test_cph2591_from_another_maker_is_conflicting():
     device = only(scan(adb=[f"{SERIAL} device"], props=getprop(maker="Other"))[0])
-    assert device["identification"]["status"] == "unconfirmed"
+    assert device["identification"]["status"] == "conflicting"
+    assert not device["identification"]["supported"]
+
+
+def test_usb_name_disagreeing_with_android_is_conflicting():
+    snapshot, _ = scan(usb=[pnp(name="CPH2591")], adb=[f"{SERIAL} device"], props=getprop(model="CPH2579"))
+    assert only(snapshot)["identification"]["status"] == "conflicting"
+
+
+def test_every_property_has_source_and_confidence():
+    device = only(scan(usb=[pnp()], adb=[f"{SERIAL} device"])[0])
+    assert all(p["source"] and p["confidence"] for p in device["identification"]["properties"])
+
+
+def test_missing_driver_is_named():
+    entry = pnp(status="Error") | {"Problem": "CM_PROB_FAILED_INSTALL"}
+    device = only(scan(usb=[entry])[0])
+    assert device["driver"] == "No driver is installed."
+
+
+def test_unrecognized_usb_device_is_reported():
+    device = only(scan(usb=[pnp(vid="0000", pid="0002", serial="5&a&0&1", status="Error")])[0])
+    assert device["status"] == "USB device not recognized"
+
+
+def test_multiple_phones_stay_separate():
+    snapshot, _ = scan(
+        usb=[pnp(), pnp(serial="SECOND0002")],
+        adb=[f"{SERIAL} device", "SECOND0002 unauthorized"],
+    )
+    assert [d["mode"] for d in snapshot["devices"]] == ["ADB", "ADB unauthorized"]
 
 
 @pytest.mark.parametrize("state", ["unauthorized", "offline", "recovery", "sideload", "authorizing"])
 def test_unready_adb_states_send_no_shell_commands(state):
     snapshot, runner = scan(usb=[pnp()], adb=[f"{SERIAL} {state}"])
     device = only(snapshot)
-    assert state in device["status"]
-    assert device["identification"]["status"] == "unconfirmed"
+    assert state in device["status"].lower()
+    assert device["identification"]["status"] == "probable" or device["identification"]["status"] == "unknown"
     assert not any("shell" in args for _, args in runner.calls)
 
 
@@ -147,7 +178,7 @@ def test_fastboot_never_confirms_the_model():
     device = only(snapshot)
     assert device["detectedBy"] == ["USB", "Fastboot"]
     assert device["status"] == "Fastboot mode"
-    assert device["identification"]["status"] == "unconfirmed"
+    assert device["identification"]["status"] == "unknown"
     assert {"label": "Fastboot unlocked", "value": "no"} in device["diagnostics"]
 
 
@@ -156,7 +187,7 @@ def test_mediatek_boot_modes_are_reported_without_identification(pid, mode):
     device = only(scan(usb=[pnp(vid="0E8D", pid=pid, serial="5&1a2b&0&1")])[0])
     assert mode in device["status"]
     assert device["serialHint"] is None
-    assert device["identification"]["status"] == "unconfirmed"
+    assert device["identification"]["status"] == "unknown"
 
 
 def test_unrelated_usb_devices_are_ignored():
@@ -270,3 +301,11 @@ def test_usb_query_only_reads():
     assert "Get-PnpDevice" in USB_QUERY
     for verb in ("Set-", "Remove-", "Disable-", "Enable-", "Invoke-"):
         assert verb not in USB_QUERY
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows PowerShell")
+def test_real_windows_usb_query_runs_and_parses():
+    """Runs on the Windows CI runner. A runner has no phone, so the list is normally empty."""
+    result = CommandRunner().run("powershell", ("-NoProfile", "-NonInteractive", "-Command", USB_QUERY), timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert isinstance(parse_usb(result.stdout), list)

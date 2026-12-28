@@ -3,7 +3,7 @@
 import os
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,7 +21,7 @@ USB_QUERY = (
     "$ErrorActionPreference='Stop';"
     "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
     "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\\VID_*' } | "
-    "Select-Object InstanceId,FriendlyName,Class,Status | ConvertTo-Json -Compress"
+    "Select-Object InstanceId,FriendlyName,Class,Status,@{n='Problem';e={[string]$_.Problem}} | ConvertTo-Json -Compress"
 )
 
 
@@ -83,6 +83,9 @@ def find_tool(name: str, env: Mapping[str, str] = os.environ, windows: bool = os
 
 
 class CommandRunner:
+    def __init__(self, tools_dir: Callable[[], str] = lambda: "") -> None:
+        self.tools_dir = tools_dir
+
     def locate(self, tool: str) -> Path | None:
         if tool == "powershell":
             if os.name != "nt":
@@ -90,6 +93,11 @@ class CommandRunner:
             root = os.environ.get("SystemRoot", r"C:\Windows")
             path = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
             return path if path.is_file() else None
+        chosen = self.tools_dir()
+        if chosen:
+            candidate = Path(chosen) / (f"{tool}.exe" if os.name == "nt" else tool)
+            if candidate.is_absolute() and candidate.is_file():
+                return candidate
         return find_tool(tool)
 
     def run(self, tool: str, args: tuple[str, ...], timeout: float = 8, capture: bool = True) -> CommandResult:

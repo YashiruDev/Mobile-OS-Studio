@@ -1,88 +1,67 @@
 import { useEffect, useState } from 'react'
-import type { Operation, SystemStatus } from '../../shared/api'
-import { Devices } from './Devices'
+import type { Settings, SystemStatus } from '../../shared/api'
+import { About } from './pages/About'
+import { Dashboard } from './pages/Dashboard'
+import { DeviceManager } from './pages/DeviceManager'
+import { Diagnostics } from './pages/Diagnostics'
+import { Downloads } from './pages/Downloads'
+import { FirmwareCenter } from './pages/FirmwareCenter'
+import { History } from './pages/History'
+import { RecoveryCenter } from './pages/RecoveryCenter'
+import { SettingsPage } from './pages/SettingsPage'
+import { usePoll } from './ui'
 
-const REFRESH_MS = 5000
+const PAGES = [
+  ['Dashboard', 'M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z'],
+  ['Device Manager', 'M7 2h10v20H7zM11 18h2'],
+  ['Diagnostics', 'M3 12h4l3-8 4 16 3-8h4'],
+  ['Firmware Center', 'M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4'],
+  ['Recovery Center', 'M12 3a9 9 0 1 0 9 9M12 3v6M12 3l4 3'],
+  ['Download Manager', 'M12 3v12M7 11l5 5 5-5M4 21h16'],
+  ['Operation History', 'M4 6h16M4 12h16M4 18h10'],
+  ['Settings', 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4'],
+  ['About', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v6M12 7v1']
+] as const
 
 export function App() {
-  const [status, setStatus] = useState<SystemStatus | null>(null)
-  const [operations, setOperations] = useState<Operation[]>([])
+  const [page, setPage] = useState<string>('Dashboard')
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const status = usePoll<SystemStatus>(() => window.studio.getStatus(), 5000)
+  const interval = Number(settings?.scan_interval ?? 5) * 1000
+  const devices = usePoll(() => window.studio.scanDevices(), interval)
 
+  const ready = status.data?.backend === 'ready'
   useEffect(() => {
-    let active = true
-    let timer: ReturnType<typeof setTimeout>
-    async function refresh() {
-      try {
-        const next = await window.studio.getStatus()
-        const history = next.backend === 'ready' ? await window.studio.listOperations() : []
-        if (!active) return
-        setStatus(next)
-        setOperations(history)
-      } catch {
-        if (active) setStatus({ backend: 'unavailable', reason: 'Could not reach the application service.' })
-      }
-      if (active) timer = setTimeout(refresh, REFRESH_MS)
-    }
-    void refresh()
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [])
+    if (ready) window.studio.getSettings().then(setSettings).catch(() => undefined)
+  }, [ready])
+  useEffect(() => {
+    document.documentElement.dataset['theme'] = settings?.theme ?? 'system'
+  }, [settings?.theme])
 
-  const health = status?.backend === 'ready' ? status.health : null
-
+  const shared = { status: status.data, snapshot: devices.data }
   return (
-    <main>
-      <header>
-        <h1>Mobile OS Studio</h1>
-        <p>Android device diagnostics and recovery</p>
-      </header>
-
-      {status?.backend === 'unavailable' && <p role="alert">{status.reason}</p>}
-
-      <section className="cards" aria-label="System status">
-        <Card title="Local service" value={status === null ? 'Starting…' : health ? 'Running' : 'Unavailable'}
-          note={health ? `Version ${health.version}` : ''} />
-        <Card title="Database" value={health ? (health.database.ok ? 'Ready' : 'Error') : '—'}
-          note={health?.database.ok ? `Schema ${health.database.schemaVersion}` : ''} />
-        <Card title="Firmware flashing" value="Disabled" note="No recovery procedure has been verified" />
-      </section>
-
-      <Devices />
-
-      <section aria-labelledby="history">
-        <h2 id="history">Recent operations</h2>
-        {operations.length === 0 ? (
-          <p>No operations to show.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr><th>Time</th><th>Operation</th><th>Result</th><th>Detail</th></tr>
-            </thead>
-            <tbody>
-              {operations.map((op) => (
-                <tr key={op.id}>
-                  <td>{new Date(op.created_at).toLocaleString()}</td>
-                  <td>{op.kind}</td>
-                  <td>{op.status}</td>
-                  <td>{op.detail}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-    </main>
-  )
-}
-
-function Card({ title, value, note }: { title: string; value: string; note: string }) {
-  return (
-    <article>
-      <h2>{title}</h2>
-      <strong>{value}</strong>
-      <small>{note}</small>
-    </article>
+    <div className="layout">
+      <nav aria-label="Sections">
+        <strong>Mobile OS Studio</strong>
+        {PAGES.map(([name, icon]) => (
+          <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => setPage(name)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+            {name}
+          </button>
+        ))}
+      </nav>
+      <main>
+        {status.data?.backend === 'unavailable' && <p role="alert">{status.data.reason}</p>}
+        {page === 'Dashboard' && <Dashboard {...shared} />}
+        {page === 'Device Manager' && <DeviceManager snapshot={devices.data} failed={devices.error} rescan={devices.refresh} />}
+        {page === 'Diagnostics' && <Diagnostics snapshot={devices.data} />}
+        {page === 'Firmware Center' && <FirmwareCenter />}
+        {page === 'Recovery Center' && <RecoveryCenter snapshot={devices.data} />}
+        {page === 'Download Manager' && <Downloads />}
+        {page === 'Operation History' && <History />}
+        {page === 'Settings' && <SettingsPage settings={settings} onChange={setSettings} />}
+        {page === 'About' && <About {...shared} />}
+      </main>
+    </div>
   )
 }

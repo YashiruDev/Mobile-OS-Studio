@@ -1,0 +1,39 @@
+# Builds release files. It does NOT publish a GitHub Release: that stays a manual decision.
+name: Prepare release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  notes:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Generate release notes
+        run: |
+          {
+            echo "# Mobile OS Studio $(jq -r .version package.json)"
+            echo
+            echo "Commit: $GITHUB_SHA"
+            echo
+            echo "Not tested on a physical phone unless docs/WINDOWS_HARDWARE_TESTING.md records it."
+            echo "The installer is not code signed. Its SHA-256 is in the build artifact."
+            echo
+            echo "## Changes"
+            git log --no-merges --pretty='- %s' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"..HEAD
+          } > RELEASE-NOTES.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: RELEASE-NOTES.md

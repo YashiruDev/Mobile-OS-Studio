@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, load_settings
-from app.db import MIGRATIONS, Database
+from app.db import Database
 from app.main import create_app
 
 TOKEN = "t" * 64
@@ -35,7 +35,7 @@ def test_api_documentation_is_disabled(client):
 
 def test_health_reports_database(client):
     body = client.get("/api/health", headers=AUTH).json()
-    assert body["database"] == {"ok": True, "schemaVersion": len(MIGRATIONS)}
+    assert body["database"] == {"ok": True, "schemaVersion": "0002"}
 
 
 def test_startup_is_recorded_in_history(client):
@@ -44,7 +44,7 @@ def test_startup_is_recorded_in_history(client):
 
 
 def test_operation_limit_is_bounded(client):
-    assert client.get("/api/operations?limit=101", headers=AUTH).status_code == 422
+    assert client.get("/api/operations?limit=501", headers=AUTH).status_code == 422
 
 
 def test_migrate_is_idempotent_and_keeps_data(tmp_path):
@@ -55,13 +55,41 @@ def test_migrate_is_idempotent_and_keeps_data(tmp_path):
     assert len(db.list_operations(10)) == 1
 
 
-def test_newer_database_is_refused(tmp_path):
+def test_database_from_version_0_2_is_upgraded_with_its_history(tmp_path):
     path = tmp_path / "a.db"
     conn = sqlite3.connect(path)
-    conn.execute("PRAGMA user_version = 999")
+    conn.executescript(
+        "CREATE TABLE operations (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, "
+        "kind TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('success','failure')), "
+        "detail TEXT NOT NULL DEFAULT ''); PRAGMA user_version = 1;"
+        "INSERT INTO operations (created_at, kind, status) VALUES ('2026-01-01', 'old', 'success');"
+    )
+    conn.close()
+    db = Database(path)
+    db.migrate()
+    db.record_operation("y", "blocked")
+    assert [r["kind"] for r in db.list_operations(10)] == ["y", "old"]
+    assert (tmp_path / "a.db.bak").exists()
+
+
+def test_damaged_database_is_set_aside(tmp_path):
+    path = tmp_path / "a.db"
+    path.write_bytes(b"not a database" * 100)
+    db = Database(path)
+    db.migrate()
+    assert db.recovered_from and db.recovered_from.exists()
+    assert db.list_operations(1) == []
+
+
+def test_newer_database_is_refused(tmp_path):
+    db = Database(tmp_path / "a.db")
+    db.migrate()
+    conn = sqlite3.connect(db.path)
+    conn.execute("UPDATE alembic_version SET version_num = '9999'")
+    conn.commit()
     conn.close()
     with pytest.raises(RuntimeError, match="newer version"):
-        Database(path).migrate()
+        Database(db.path).migrate()
 
 
 @pytest.mark.parametrize("env", [{}, {"MOS_API_TOKEN": "short"}, {"MOS_API_TOKEN": TOKEN}])
